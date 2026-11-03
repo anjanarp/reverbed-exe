@@ -278,8 +278,32 @@ function App() {
     // the oldest track falls off the list, so its file on the server can go too
     cleanupTracks(history.slice(HISTORY_LIMIT - 1).map((old) => old.id))
     setHistory((previous) => [track, ...previous].slice(0, HISTORY_LIMIT))
+    // a new import starts playing as soon as it's ready
+    playerRef.current.pendingPlay = true
     setActiveTrackId(track.id)
     setAudioUrl(track.audioUrl)
+  }
+
+  // when a track ends (with no loop set), play the next one in history, wrapping back to
+  // the top after the last; with only one track that just repeats it
+  function handleTrackFinished() {
+    if (history.length === 0) return
+
+    const nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % history.length
+    const nextTrack = history[nextIndex]
+
+    if (nextTrack.audioUrl === audioUrl) {
+      // same file is already loaded, so restart it in place
+      const wavesurfer = playerRef.current.getWaveSurfer?.()
+
+      if (!wavesurfer) return
+
+      wavesurfer.seekTo(0)
+      wavesurfer.play()?.catch?.(() => { })
+      return
+    }
+
+    playTrackAt(nextIndex)
   }
 
   function handleSelectTrack(track) {
@@ -362,6 +386,7 @@ function App() {
                 stereoWidthAmount={stereoWidthAmount}
                 onLoopChange={setLoop}
                 onDurationKnown={handleTrackDuration}
+                onFinish={handleTrackFinished}
                 playerRef={playerRef}
               />
 

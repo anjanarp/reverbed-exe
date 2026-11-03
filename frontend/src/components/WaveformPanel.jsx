@@ -14,12 +14,20 @@ function WaveformPanel({
     stereoWidthAmount,
     onLoopChange,
     onDurationKnown,
+    onFinish,
     playerRef
 }) {
     const waveformRef = useRef(null)
     const wavesurferRef = useRef(null)
     const regionsRef = useRef(null)
     const loopRegionRef = useRef(null)
+
+    // the finish handler reads App's latest history, so keep the newest one in a ref
+    const onFinishRef = useRef(onFinish)
+
+    useEffect(() => {
+        onFinishRef.current = onFinish
+    })
 
     const [isPlaying, setIsPlaying] = useState(false)
     const [currentTime, setCurrentTime] = useState("00:00.00")
@@ -65,10 +73,10 @@ function WaveformPanel({
             setDuration(formatTime(wavesurfer.getDuration()))
             onDurationKnown(wavesurfer.getDuration())
 
-            // the now playing bar's skip buttons ask the next track to start right away
+            // a fresh import, a skip, or the previous track ending asks this one to start right away
             if (playerRef.current.pendingPlay) {
                 playerRef.current.pendingPlay = false
-                wavesurfer.play()
+                wavesurfer.play()?.catch?.(() => { })
             }
         })
 
@@ -125,6 +133,15 @@ function WaveformPanel({
 
         wavesurfer.on("finish", () => {
             setIsPlaying(false)
+
+            // a loop that runs to the very end of the track keeps looping
+            if (loopRegionRef.current) {
+                loopRegionRef.current.play()
+                return
+            }
+
+            // otherwise move on through history (or repeat, if this is the only track)
+            onFinishRef.current?.()
         })
 
         wavesurfer.on("timeupdate", (current) => {
