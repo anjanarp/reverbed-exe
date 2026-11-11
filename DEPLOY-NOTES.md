@@ -7,7 +7,7 @@ Settings the backend reads (set them on the Cloud Run service):
 | `REVERBED_ACCESS_CODE` | the friends-only passcode. **Required**: with it unset, every request is refused | none |
 | `ALLOWED_ORIGINS` | the frontend's URL(s), comma separated | `http://localhost:5173` |
 | `IMPORTS_PER_HOUR` | imports + uploads per person per hour | `50` |
-| `MAX_TRACK_MINUTES` / `MAX_UPLOAD_MB` | length and size caps (keep uploads ≤ 31: Cloud Run rejects bodies over 32MB; most local files skip the server entirely) | `15` / `31` |
+| `MAX_TRACK_MINUTES` / `MAX_UPLOAD_MB` | youtube/soundcloud length cap and upload size cap; uploads have no length cap (keep uploads ≤ 31: Cloud Run rejects bodies over 32MB; most local files skip the server entirely) | `15` / `31` |
 | `TRACK_TTL_MINUTES` | backstop deletion if a tab never says goodbye | `120` |
 
 Cost caps to set when deploying the backend (Cloud Run):

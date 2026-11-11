@@ -319,9 +319,10 @@ def upload_audio(request: Request, file: UploadFile = File(...), x_access_code: 
 
     duration = audio_seconds(source_path)
 
-    if not duration or duration > MAX_TRACK_SECONDS:
+    # uploads can be any length; the 31MB body cap already bounds them
+    if not duration:
         delete_track(track_id)
-        raise HTTPException(status_code=422, detail=f"{MAX_TRACK_SECONDS // 60} minute max")
+        raise HTTPException(status_code=422, detail="couldn't read that file")
 
     try:
         convert_to_mp3(source_path, mp3_path)
