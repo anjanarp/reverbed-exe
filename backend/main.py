@@ -32,7 +32,7 @@ ALLOWED_ORIGINS = [
 IMPORTS_PER_HOUR = int(os.environ.get("IMPORTS_PER_HOUR", "50"))
 FAILED_CODES_PER_HOUR = int(os.environ.get("FAILED_CODES_PER_HOUR", "20"))
 MAX_TRACK_SECONDS = int(os.environ.get("MAX_TRACK_MINUTES", "15")) * 60
-MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "50")) * 1024 * 1024
+MAX_UPLOAD_BYTES = int(os.environ.get("MAX_UPLOAD_MB", "31")) * 1024 * 1024
 
 # backstop for tabs that close without saying goodbye; normally files are deleted on refresh
 TRACK_TTL_SECONDS = int(os.environ.get("TRACK_TTL_MINUTES", "120")) * 60

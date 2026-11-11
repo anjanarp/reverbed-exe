@@ -5,8 +5,7 @@ import { useState } from "react"
 
 import { apiFetch } from "../api"
 import { helperAvailable, importViaHelper } from "../helper"
-
-const MAX_UPLOAD_MB = 50
+import { loadLocally, SERVER_UPLOAD_MB } from "../localFile"
 
 function isSoundCloud(url) {
     try {
@@ -134,22 +133,33 @@ function SourcePanel({ onTrackLoaded, onNeedHelper }) {
                                 // let the same file be picked again later
                                 event.target.value = ""
 
-                                // catch big files before spending the upload
-                                if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-                                    setStatus(`file too big (${MAX_UPLOAD_MB}MB max)`)
-                                    return
-                                }
-
-                                setStatus("uploading...")
-
-                                const formData = new FormData()
-
-                                formData.append(
-                                    "file",
-                                    file
-                                )
+                                setStatus("loading...")
 
                                 try {
+                                    // play it from this computer when the browser can decode it
+                                    const local = await loadLocally(file)
+
+                                    if (local) {
+                                        onTrackLoaded(local, "file")
+                                        setStatus("loaded ♡")
+                                        return
+                                    }
+
+                                    // otherwise the server converts it, within cloud run's size limit
+                                    if (file.size > SERVER_UPLOAD_MB * 1024 * 1024) {
+                                        setStatus(`this format needs to be under ${SERVER_UPLOAD_MB}MB ♡`)
+                                        return
+                                    }
+
+                                    setStatus("uploading...")
+
+                                    const formData = new FormData()
+
+                                    formData.append(
+                                        "file",
+                                        file
+                                    )
+
                                     const data = await apiFetch("/upload", {
                                         method: "POST",
                                         body: formData,
