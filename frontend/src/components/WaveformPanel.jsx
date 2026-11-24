@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react"
+import * as Tone from "tone"
 import WaveSurfer from "wavesurfer.js"
 import RegionsPlugin from "wavesurfer.js/dist/plugins/regions.esm.js"
 import { useAudioEngine } from "../audio/useAudioEngine"
@@ -120,6 +121,7 @@ function WaveformPanel({
         })
 
         wavesurfer.on("interaction", () => {
+            Tone.start()
             wavesurfer.play()
         })
 
@@ -162,6 +164,8 @@ function WaveformPanel({
     function handlePlayPause() {
         if (!wavesurferRef.current) return
 
+        // resumes the audio engine if the browser left it muted
+        Tone.start()
         wavesurferRef.current.playPause()
     }
 

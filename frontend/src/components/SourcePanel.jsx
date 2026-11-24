@@ -2,6 +2,7 @@ import sourceWindow from "../assets/source-window.png"
 import planetIcon from "../assets/planet-icon.png"
 
 import { useState } from "react"
+import * as Tone from "tone"
 
 import { apiFetch } from "../api"
 import { helperAvailable, importViaHelper } from "../helper"
@@ -46,6 +47,8 @@ function SourcePanel({ onTrackLoaded, onNeedHelper }) {
                     <button
                         className="import-button"
                         onClick={async () => {
+                            // wake the audio engine while this click still counts as a gesture
+                            Tone.start()
                             setStatus("importing...")
 
                             try {
@@ -113,6 +116,9 @@ function SourcePanel({ onTrackLoaded, onNeedHelper }) {
                         <label
                             htmlFor="file-upload"
                             className="upload-button"
+                            // wake the audio engine now; by the time a file is picked and checked
+                            // the click no longer counts and the browser keeps audio muted
+                            onClick={() => Tone.start()}
                         >
                             ✦      UPLOAD LOCAL FILE      ☆
                         </label>
