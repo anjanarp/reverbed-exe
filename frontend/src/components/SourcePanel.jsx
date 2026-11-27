@@ -6,7 +6,7 @@ import * as Tone from "tone"
 
 import { apiFetch } from "../api"
 import { helperAvailable, importViaHelper } from "../helper"
-import { loadLocally, SERVER_UPLOAD_MB } from "../localFile"
+import { loadLocally, SERVER_UPLOAD_MB, tracksFromFolder } from "../localFile"
 
 function isSoundCloud(url) {
     try {
@@ -16,7 +16,7 @@ function isSoundCloud(url) {
     }
 }
 
-function SourcePanel({ onTrackLoaded, onNeedHelper }) {
+function SourcePanel({ onTrackLoaded, onFolderLoaded, onNeedHelper }) {
 
     const [youtubeUrl, setYoutubeUrl] = useState("")
     const [status, setStatus] = useState("")
@@ -177,6 +177,35 @@ function SourcePanel({ onTrackLoaded, onNeedHelper }) {
                                 } catch (error) {
                                     setStatus(error.message)
                                 }
+                            }}
+                        />
+
+                        <label
+                            htmlFor="folder-upload"
+                            className="upload-button folder-button"
+                            onClick={() => Tone.start()}
+                        >
+                            ♫      OPEN MUSIC FOLDER      ♫
+                        </label>
+
+                        <input
+                            id="folder-upload"
+                            type="file"
+                            // lets the picker choose a whole folder; files stay on this computer
+                            webkitdirectory=""
+                            style={{ display: "none" }}
+                            onChange={(event) => {
+                                const tracks = tracksFromFolder(event.target.files)
+
+                                event.target.value = ""
+
+                                if (tracks.length === 0) {
+                                    setStatus("no songs in that folder ♡")
+                                    return
+                                }
+
+                                onFolderLoaded(tracks)
+                                setStatus(`${tracks.length} song${tracks.length === 1 ? "" : "s"} loaded ♡`)
                             }}
                         />
 

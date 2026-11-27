@@ -84,6 +84,8 @@ function App() {
     return () => window.removeEventListener("pagehide", handlePageHide)
   }, [])
   const [activeTrackId, setActiveTrackId] = useState(null)
+  // track ids picked with "play next", in the order they'll play
+  const [queue, setQueue] = useState([])
   const [transformAmount, setTransformAmount] = useState(0)
 
   const [speedAmount, setSpeedAmount] = useState(0)
@@ -166,6 +168,7 @@ function App() {
   function handleClearHistory() {
     cleanupTracks(history.map((track) => track.id))
     setHistory([])
+    setQueue([])
     setActiveTrackId(null)
     setAudioUrl("")
   }
@@ -255,14 +258,55 @@ function App() {
     }
   }, [])
 
-  function playTrackAt(index) {
-    const track = history[index]
+  // starts a track right away, the way clicking a song works in a music app
+  function playTrack(track) {
+    // runs inside the click, so the browser lets the audio engine start
+    Tone.start()
+    setQueue((previous) => previous.filter((id) => id !== track.id))
+    setActiveTrackId(track.id)
 
-    if (!track) return
+    if (track.audioUrl === audioUrl) {
+      // already loaded (the only track repeating, or the current one clicked again)
+      playerRef.current.getWaveSurfer?.()?.play()?.catch?.(() => { })
+      return
+    }
 
     playerRef.current.pendingPlay = true
-    setActiveTrackId(track.id)
     setAudioUrl(track.audioUrl)
+  }
+
+  function playTrackAt(index) {
+    if (history[index]) playTrack(history[index])
+  }
+
+  // up next comes first; otherwise the next track down history, wrapping to the top
+  function findNextTrack() {
+    const queued = history.find((track) => track.id === queue[0])
+
+    if (queued) return queued
+    if (history.length === 0) return null
+
+    return history[activeIndex < 0 ? 0 : (activeIndex + 1) % history.length]
+  }
+
+  // folder tracks live on this computer, so only server-backed tracks count toward the limit
+  function addToHistory(tracks) {
+    let serverTracks = 0
+    const kept = []
+    const dropped = []
+
+    for (const track of [...tracks, ...history]) {
+      if (track.source === "folder" || ++serverTracks <= HISTORY_LIMIT) {
+        kept.push(track)
+      } else {
+        dropped.push(track.id)
+      }
+    }
+
+    // the oldest tracks fall off the list, so their files on the server can go too
+    cleanupTracks(dropped)
+    setHistory(kept)
+    setQueue((previous) => previous.filter((id) => !dropped.includes(id)))
   }
 
   function handleTrackLoaded(data, source) {
@@ -275,40 +319,37 @@ function App() {
       addedAt: Date.now(),
     }
 
-    // the oldest track falls off the list, so its file on the server can go too
-    cleanupTracks(history.slice(HISTORY_LIMIT - 1).map((old) => old.id))
-    setHistory((previous) => [track, ...previous].slice(0, HISTORY_LIMIT))
+    addToHistory([track])
     // a new import starts playing as soon as it's ready
-    playerRef.current.pendingPlay = true
-    setActiveTrackId(track.id)
-    setAudioUrl(track.audioUrl)
+    playTrack(track)
   }
 
-  // when a track ends (with no loop set), play the next one in history, wrapping back to
-  // the top after the last; with only one track that just repeats it
+  // a picked folder joins the top of history in folder order and starts from its first song
+  function handleFolderLoaded(items) {
+    const tracks = items.map((item) => ({
+      id: item.track_id,
+      name: item.title,
+      audioUrl: item.audio_url,
+      source: "folder",
+      addedAt: Date.now(),
+    }))
+
+    addToHistory(tracks)
+    playTrack(tracks[0])
+  }
+
+  // when a track ends (with no loop set), play up next or the next one in history;
+  // with only one track that just repeats it
   function handleTrackFinished() {
-    if (history.length === 0) return
+    const next = findNextTrack()
 
-    const nextIndex = activeIndex < 0 ? 0 : (activeIndex + 1) % history.length
-    const nextTrack = history[nextIndex]
-
-    if (nextTrack.audioUrl === audioUrl) {
-      // same file is already loaded, so restart it in place
-      const wavesurfer = playerRef.current.getWaveSurfer?.()
-
-      if (!wavesurfer) return
-
-      wavesurfer.seekTo(0)
-      wavesurfer.play()?.catch?.(() => { })
-      return
-    }
-
-    playTrackAt(nextIndex)
+    if (next) playTrack(next)
   }
 
-  function handleSelectTrack(track) {
-    setActiveTrackId(track.id)
-    setAudioUrl(track.audioUrl)
+  function handleToggleQueue(id) {
+    setQueue((previous) =>
+      previous.includes(id) ? previous.filter((queued) => queued !== id) : [...previous, id]
+    )
   }
 
   function handleRenameTrack(id, name) {
@@ -330,6 +371,7 @@ function App() {
     }
 
     setHistory((previous) => previous.filter((track) => track.id !== id))
+    setQueue((previous) => previous.filter((queued) => queued !== id))
   }
 
   return (
@@ -350,9 +392,13 @@ function App() {
             track={activeTrack}
             controls={controls}
             canGoPrevious={activeIndex > 0}
-            canGoNext={activeIndex >= 0 && activeIndex < history.length - 1}
+            canGoNext={queue.length > 0 || (activeIndex >= 0 && activeIndex < history.length - 1)}
             onPrevious={() => playTrackAt(activeIndex - 1)}
-            onNext={() => playTrackAt(activeIndex + 1)}
+            onNext={() => {
+              const next = findNextTrack()
+
+              if (next) playTrack(next)
+            }}
           />
         </div>
       </div>
@@ -362,13 +408,16 @@ function App() {
           <div className="left-stack">
             <SourcePanel
               onTrackLoaded={handleTrackLoaded}
+              onFolderLoaded={handleFolderLoaded}
               onNeedHelper={() => setHelperOpen(true)}
             />
 
             <HistoryPanel
               history={history}
               activeTrackId={activeTrackId}
-              onSelect={handleSelectTrack}
+              queue={queue}
+              onSelect={playTrack}
+              onToggleQueue={handleToggleQueue}
               onRename={handleRenameTrack}
               onRemove={handleRemoveTrack}
             />

@@ -341,8 +341,16 @@ body {
         0 0 14px rgba(217, 70, 239, 0.9);
 }
 
+/* shrinks to its text like the upload label, but on its own line */
+.folder-button {
+    display: table;
+    width: auto;
+    margin-top: 8px;
+    padding: 8px 12px;
+}
+
 .upload-note {
-    margin-top: 24px;
+    margin-top: 8px;
     text-align: center;
 
     color: #b991ff;
@@ -3316,4 +3324,33 @@ ul.spotify-info {
     width: auto;
     margin-left: 0;
     padding: 9px 16px;
+}
+
+/* hover button that adds a track to up next */
+.history-queue {
+    padding: 0 2px;
+    border: none;
+    background: transparent;
+
+    color: #8b6cc7;
+    font-size: 0.75rem;
+
+    opacity: 0;
+    cursor: pointer;
+    outline: none;
+}
+
+.history-item:hover .history-queue,
+.history-queue-on {
+    opacity: 1;
+}
+
+.history-queue:hover,
+.history-queue-on {
+    color: #f0abfc;
+}
+
+.history-detail-queued {
+    color: #f0abfc;
+    text-shadow: 0 0 5px rgba(217, 70, 239, 0.7);
 }

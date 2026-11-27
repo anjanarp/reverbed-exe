@@ -9,12 +9,14 @@ function formatLength(seconds) {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`
 }
 
-function HistoryPanel({ history, activeTrackId, onSelect, onRename, onRemove }) {
+const SOURCE_ICONS = { youtube: "▶", soundcloud: "☁", folder: "♫" }
+
+function HistoryPanel({ history, activeTrackId, queue, onSelect, onToggleQueue, onRename, onRemove }) {
     return (
         <section className="history-panel">
             <div className="history-content">
                 <p className="history-hint">
-                    click to load · double-click to rename
+                    click to play · ⤵ play next · double-click to rename
                 </p>
 
                 {history.length === 0 ? (
@@ -25,8 +27,34 @@ function HistoryPanel({ history, activeTrackId, onSelect, onRename, onRemove }) 
                     <RenamableList
                         items={history}
                         activeId={activeTrackId}
-                        renderIcon={(track) => ({ youtube: "▶", soundcloud: "☁" })[track.source] || "♪"}
-                        renderDetail={(track) => formatLength(track.duration)}
+                        renderIcon={(track) => SOURCE_ICONS[track.source] || "♪"}
+                        renderDetail={(track) => {
+                            const position = queue.indexOf(track.id)
+
+                            if (position < 0) return formatLength(track.duration)
+
+                            return (
+                                <span className="history-detail-queued">
+                                    {position === 0 ? "next" : `next ${position + 1}`}
+                                </span>
+                            )
+                        }}
+                        renderActions={(track) => {
+                            const queued = queue.includes(track.id)
+
+                            return (
+                                <button
+                                    className={`history-queue ${queued ? "history-queue-on" : ""}`}
+                                    title={queued ? "remove from up next" : "play next"}
+                                    onClick={(event) => {
+                                        event.stopPropagation()
+                                        onToggleQueue(track.id)
+                                    }}
+                                >
+                                    ⤵
+                                </button>
+                            )
+                        }}
                         onSelect={onSelect}
                         onRename={onRename}
                         onRemove={onRemove}

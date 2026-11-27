@@ -27,3 +27,22 @@ export async function loadLocally(file) {
         audio_url: URL.createObjectURL(file),
     }
 }
+
+// audio the browser plays natively; anything else in the folder (cover art, .DS_Store) is skipped
+const AUDIO_FILE = /\.(mp3|m4a|aac|wav|flac|ogg|oga|opus)$/i
+
+// a picked folder becomes tracks in the same order Finder shows them, subfolders included.
+// nothing is uploaded or decoded up front, so a big folder loads instantly
+export function tracksFromFolder(files) {
+    const path = (file) => file.webkitRelativePath || file.name
+
+    return Array.from(files)
+        // macOS leaves "._song.mp3" shadow files on some drives
+        .filter((file) => !file.name.startsWith(".") && AUDIO_FILE.test(file.name))
+        .sort((a, b) => path(a).localeCompare(path(b), undefined, { numeric: true, sensitivity: "base" }))
+        .map((file) => ({
+            track_id: crypto.randomUUID(),
+            title: file.name.replace(/\.[^.]+$/, "") || "untitled",
+            audio_url: URL.createObjectURL(file),
+        }))
+}

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react"
 
 // click to select, double-click a name to rename, hover to remove
-function RenamableList({ items, activeId, renderIcon, renderDetail, onSelect, onRename, onRemove, removeTitle }) {
+function RenamableList({ items, activeId, renderIcon, renderDetail, renderActions, onSelect, onRename, onRemove, removeTitle }) {
     const [editingId, setEditingId] = useState(null)
     const [draftName, setDraftName] = useState("")
     const clickTimerRef = useRef(null)
@@ -72,6 +72,8 @@ function RenamableList({ items, activeId, renderIcon, renderDetail, onSelect, on
                             {renderDetail(item)}
                         </span>
                     )}
+
+                    {renderActions?.(item)}
 
                     <button
                         className="history-remove"
