@@ -13,10 +13,17 @@ import Taskbar from "./components/Taskbar"
 import AccessGate from "./components/AccessGate"
 import HelperDialog from "./components/HelperDialog"
 import { apiUrl, cleanupTracks, getAccessCode, verifyAccessCode } from "./api"
+import * as diary from "./diary"
 import * as Tone from "tone"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 
 const HISTORY_LIMIT = 50
+
+// StrictMode runs effects twice in development; the diary should only hear "app opened" once
+let openedLogged = false
+
+// the diary's clock, kept outside the component so React's linter doesn't mistake it for render work
+const nowMs = () => Date.now()
 
 // starting points; like history, presets only live for this session
 const STARTER_PRESETS = [
@@ -121,6 +128,236 @@ function App() {
 
   const [presets, setPresets] = useState(STARTER_PRESETS)
 
+  // filled in by WaveformPanel so the now playing bar can reach the player
+  const playerRef = useRef({})
+
+  // ---------------------------------------------------------------- listening diary (see diary.js)
+  // what's playing now, and how long it has actually been heard
+  const listenRef = useRef(null)          // { id, name, ms, since, paused }
+  const pauseTimerRef = useRef(0)
+  const loopTimerRef = useRef(0)
+  const seekTimerRef = useRef(0)
+  const loggedControlsRef = useRef(controls)
+  const controlsRef = useRef(controls)
+  const ambienceRef = useRef({ on: ambienceEnabled, type: ambienceType, volume: ambienceVolume })
+
+  useEffect(() => {
+    controlsRef.current = controls
+  }, [controls])
+
+  function settingsNow() {
+    return { ...controlsRef.current, ambience: ambienceRef.current.on ? ambienceRef.current.type : null }
+  }
+
+  function positionNow() {
+    const wavesurfer = playerRef.current.getWaveSurfer?.()
+
+    if (!wavesurfer) return { at: null, duration: null }
+
+    return { at: Math.round(wavesurfer.getCurrentTime() * 100) / 100, duration: wavesurfer.getDuration() || null }
+  }
+
+  // close out the song that was playing: finished, skipped, or the tab closed
+  function endListening(outcome) {
+    const listen = listenRef.current
+
+    if (!listen) return
+
+    clearTimeout(pauseTimerRef.current)
+    clearTimeout(loopTimerRef.current)
+    finishLoop(outcome === "left" ? "left" : "song_changed")
+    const ms = listen.ms + (listen.since ? nowMs() - listen.since : 0)
+    const { at, duration } = positionNow()
+
+    diary.log("end", {
+      song: listen.id,
+      name: listen.name,
+      outcome,
+      listened: Math.round(ms / 100) / 10,
+      at: outcome === "finished" ? duration : at,
+      pct: duration ? Math.round(((outcome === "finished" ? duration : at) / duration) * 100) : null,
+      settings: settingsNow(),
+    })
+    listenRef.current = null
+  }
+
+  function handlePlayStateChange(playing) {
+    const listen = listenRef.current
+
+    if (!listen) return
+
+    if (playing) {
+      clearTimeout(pauseTimerRef.current)
+
+      if (listen.paused) {
+        listen.paused = false
+        diary.log("resume", { song: listen.id, ...positionNow() })
+      }
+
+      if (!listen.since) listen.since = Date.now()
+      return
+    }
+
+    if (listen.since) {
+      listen.ms += Date.now() - listen.since
+      listen.since = 0
+    }
+
+    // a pause that isn't really a pause (a song ending or switching) is followed right away by something else
+    clearTimeout(pauseTimerRef.current)
+    pauseTimerRef.current = setTimeout(() => {
+      if (listenRef.current !== listen) return
+
+      listen.paused = true
+      diary.log("pause", { song: listen.id, ...positionNow() })
+    }, 400)
+  }
+
+  function handleSeek(time) {
+    const listen = listenRef.current
+
+    if (!listen) return
+
+    clearTimeout(seekTimerRef.current)
+    seekTimerRef.current = setTimeout(() => {
+      diary.log("seek", { song: listen.id, to: Math.round(time * 100) / 100 })
+    }, 300)
+  }
+
+  // loops: one "loop" from first drag to clear, with every edge nudge in between, so the diary can tell
+  // refining a loop until it's seamless apart from making a different loop (same events as the phone)
+  const loopSessRef = useRef(null)   // { id, song, a, b, edits, startedAt, editedAt, repeats, repeatsHere }
+
+  function finishLoop(ended) {
+    const l = loopSessRef.current
+
+    if (!l) return
+
+    const now = Date.now()
+
+    diary.log("loop_done", {
+      song: l.song, loopId: l.id, a: l.a, b: l.b, length: Math.round((l.b - l.a) * 100) / 100,
+      edits: l.edits, repeats: l.repeats + l.repeatsHere, repeatsFinal: l.repeatsHere,
+      held: Math.round((now - l.startedAt) / 100) / 10, heldFinal: Math.round((now - l.editedAt) / 100) / 10,
+      ended,
+    })
+    loopSessRef.current = null
+  }
+
+  function handleLoopWrap() {
+    if (loopSessRef.current) loopSessRef.current.repeatsHere += 1
+  }
+
+  function handleLoopChange(nextLoop) {
+    setLoop(nextLoop)
+    clearTimeout(loopTimerRef.current)
+
+    const listen = listenRef.current
+
+    if (!listen) return
+
+    // dragging a loop edge reports every step, so wait until it settles
+    loopTimerRef.current = setTimeout(() => {
+      if (!nextLoop) {
+        finishLoop("cleared")
+        return
+      }
+
+      const a = Math.round(nextLoop.start * 100) / 100
+      const b = Math.round(nextLoop.end * 100) / 100
+      const current = loopSessRef.current
+
+      // a new drag that overlaps the current loop is a refinement of it; one elsewhere is a new loop
+      if (current && (current.song !== listen.id || b <= current.a || a >= current.b)) finishLoop("replaced")
+
+      const session = loopSessRef.current
+      const now = Date.now()
+
+      if (!session) {
+        loopSessRef.current = { id: Math.random().toString(36).slice(2, 10), song: listen.id, a, b, edits: 0, startedAt: now, editedAt: now, repeats: 0, repeatsHere: 0 }
+        diary.log("loop_set", { song: listen.id, loopId: loopSessRef.current.id, a, b, ...positionNow(), settings: settingsNow() })
+        return
+      }
+
+      if (Math.abs(a - session.a) < 0.01 && Math.abs(b - session.b) < 0.01) return
+
+      session.edits += 1
+      diary.log("loop_adjust", {
+        song: listen.id, loopId: session.id, edit: session.edits, a, b, from: { a: session.a, b: session.b },
+        moved: Math.abs(a - session.a) > 0.01 && Math.abs(b - session.b) > 0.01 ? "both" : Math.abs(a - session.a) > 0.01 ? "start" : "end",
+        repeatsBefore: session.repeatsHere, secondsBefore: Math.round((now - session.editedAt) / 100) / 10,
+      })
+      session.repeats += session.repeatsHere
+      Object.assign(session, { a, b, repeatsHere: 0, editedAt: now })
+    }, 600)
+  }
+
+  // effect changes: wait until a knob settles, then log each knob that moved
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const before = loggedControlsRef.current
+
+      for (const [knob, to] of Object.entries(controls)) {
+        if (before[knob] !== to) {
+          diary.log("effect", {
+            song: listenRef.current?.id || null,
+            knob,
+            from: before[knob],
+            to,
+            ...positionNow(),
+            playing: Boolean(listenRef.current?.since),
+          })
+        }
+      }
+
+      loggedControlsRef.current = controls
+    }, 700)
+
+    return () => clearTimeout(timer)
+  }, [controls])
+
+  // ambience is the laptop's extra: rain, waves... worth knowing what goes with what
+  useEffect(() => {
+    const before = ambienceRef.current
+    const timer = setTimeout(() => {
+      if (before.on !== ambienceEnabled || before.type !== ambienceType || before.volume !== ambienceVolume) {
+        diary.log("ambience", { song: listenRef.current?.id || null, on: ambienceEnabled, type: ambienceType, volume: ambienceVolume })
+      }
+
+      ambienceRef.current = { on: ambienceEnabled, type: ambienceType, volume: ambienceVolume }
+    }, 700)
+
+    return () => clearTimeout(timer)
+  }, [ambienceEnabled, ambienceType, ambienceVolume])
+
+  useEffect(() => {
+    if (!openedLogged) {
+      openedLogged = true
+      diary.log("app_open", {})
+      // back the diary up to the cloud whenever there's a connection
+      diary.cloud.start()
+    }
+
+    function handleVisibility() {
+      diary.log(document.hidden ? "left_app" : "back_in_app", { playing: Boolean(listenRef.current?.since) })
+    }
+
+    function handleLeave() {
+      endListening("left")
+      diary.log("app_close", {})
+    }
+
+    document.addEventListener("visibilitychange", handleVisibility)
+    window.addEventListener("pagehide", handleLeave)
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility)
+      window.removeEventListener("pagehide", handleLeave)
+    }
+    // endListening only reads refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   // a preset counts as active while the controls still match it exactly
   const activePresetId = presets.find((preset) =>
     Object.entries(preset.settings).every(([key, value]) => controls[key] === value)
@@ -128,6 +365,7 @@ function App() {
 
   function handleSavePreset() {
     const settings = { ...controls }
+    diary.log("preset_save", { song: listenRef.current?.id || null, settings })
     const baseName = describeSettings(settings)
     const count = presets.filter((preset) => preset.name.startsWith(baseName)).length
 
@@ -141,8 +379,15 @@ function App() {
     ])
   }
 
-  function handleApplyPreset(preset) {
+  function handleApplyPreset(preset, logIt = true) {
     const { settings } = preset
+
+    // a preset is one choice, not seven separate knob turns
+    if (logIt) {
+      diary.log("preset", { song: listenRef.current?.id || null, name: preset.name, settings, ...positionNow() })
+    }
+
+    loggedControlsRef.current = { ...loggedControlsRef.current, ...settings }
 
     setTransformAmount(settings.transformAmount)
     setSpeedAmount(settings.speedAmount)
@@ -160,12 +405,15 @@ function App() {
   }
 
   function handleResetEffects() {
+    diary.log("original", { song: listenRef.current?.id || null, from: { ...controlsRef.current }, ...positionNow() })
     handleApplyPreset({
       settings: { transformAmount: 0, speedAmount: 0, pitchAmount: 0, reverbAmount: 35, bassBoostAmount: 40, eqProfile: "Warm", stereoWidthAmount: 120 },
-    })
+    }, false)
   }
 
   function handleClearHistory() {
+    endListening("cleared")
+    diary.log("clear_history", { count: history.length })
     cleanupTracks(history.map((track) => track.id))
     setHistory([])
     setQueue([])
@@ -180,8 +428,6 @@ function App() {
   const activeTrack = history.find((track) => track.id === activeTrackId)
   const activeIndex = history.findIndex((track) => track.id === activeTrackId)
 
-  // filled in by WaveformPanel so the now playing bar can reach the player
-  const playerRef = useRef({})
 
   // scale the panels to fill the space between the now playing bar and the taskbar,
   // leaving the same margin on every side as the gap between panels
@@ -259,9 +505,25 @@ function App() {
   }, [])
 
   // starts a track right away, the way clicking a song works in a music app
-  function playTrack(track) {
+  // how: tapped / next / previous / auto / import / folder; endedAs: what happened to the song before it
+  function playTrack(track, how = "tapped", endedAs = "skipped") {
     // runs inside the click, so the browser lets the audio engine start
     Tone.start()
+
+    endListening(listenRef.current?.id === track.id && endedAs === "skipped" ? "restarted" : endedAs)
+    const queuedAt = queue.indexOf(track.id)
+    diary.log("play", {
+      song: track.id,
+      name: track.name,
+      how: queuedAt >= 0 && how !== "tapped" ? "queue" : how,
+      from: track.source === "folder" ? "folder" : "history",
+      historyIndex: history.findIndex((item) => item.id === track.id),
+      historyLength: history.length,
+      upNext: queue.length,
+      settings: settingsNow(),
+    })
+    listenRef.current = { id: track.id, name: track.name, ms: 0, since: 0, paused: false }
+
     setQueue((previous) => previous.filter((id) => id !== track.id))
     setActiveTrackId(track.id)
 
@@ -275,8 +537,8 @@ function App() {
     setAudioUrl(track.audioUrl)
   }
 
-  function playTrackAt(index) {
-    if (history[index]) playTrack(history[index])
+  function playTrackAt(index, how) {
+    if (history[index]) playTrack(history[index], how)
   }
 
   // up next comes first; otherwise the next track down history, wrapping to the top
@@ -309,19 +571,22 @@ function App() {
     setQueue((previous) => previous.filter((id) => !dropped.includes(id)))
   }
 
-  function handleTrackLoaded(data, source) {
+  function handleTrackLoaded(data, source, link) {
     const track = {
       id: data.track_id,
       name: data.title || "untitled",
       // server tracks come back as a path; helper tracks are already a blob: url
       audioUrl: data.audio_url.startsWith("/") ? apiUrl(data.audio_url) : data.audio_url,
       source,
+      link: link || null,
       addedAt: Date.now(),
     }
 
+    diary.addSong(track)
+    diary.log("import", { kind: source, song: track.id, name: track.name, link: track.link })
     addToHistory([track])
     // a new import starts playing as soon as it's ready
-    playTrack(track)
+    playTrack(track, "import")
   }
 
   // a picked folder joins the top of history in folder order and starts from its first song
@@ -334,8 +599,10 @@ function App() {
       addedAt: Date.now(),
     }))
 
+    tracks.forEach(diary.addSong)
+    diary.log("import", { kind: "folder", count: tracks.length, songs: tracks.map((track) => track.id) })
     addToHistory(tracks)
-    playTrack(tracks[0])
+    playTrack(tracks[0], "folder")
   }
 
   // when a track ends (with no loop set), play up next or the next one in history;
@@ -343,28 +610,46 @@ function App() {
   function handleTrackFinished() {
     const next = findNextTrack()
 
-    if (next) playTrack(next)
+    if (next) playTrack(next, "auto", "finished")
+    else endListening("finished")
   }
 
   function handleToggleQueue(id) {
+    const track = history.find((item) => item.id === id)
+
+    if (queue.includes(id)) {
+      diary.log("queue_remove", { song: id, name: track?.name, position: queue.indexOf(id) })
+    } else {
+      diary.log("queue_add", { song: id, name: track?.name, mode: "next", position: queue.length, playing: listenRef.current?.id || null, ...positionNow() })
+    }
+
     setQueue((previous) =>
       previous.includes(id) ? previous.filter((queued) => queued !== id) : [...previous, id]
     )
   }
 
   function handleRenameTrack(id, name) {
+    diary.log("rename", { song: id, from: history.find((track) => track.id === id)?.name, to: name })
+    diary.updateSong(id, { name, ...diary.splitName(name) })
+
     setHistory((previous) =>
       previous.map((track) => (track.id === id ? { ...track, name } : track))
     )
   }
 
   function handleTrackDuration(duration) {
+    const playing = history.find((track) => track.audioUrl === audioUrlRef.current)
+
+    if (playing) diary.updateSong(playing.id, { duration })
+
     setHistory((previous) =>
       previous.map((track) => (track.audioUrl === audioUrlRef.current ? { ...track, duration } : track))
     )
   }
 
   function handleRemoveTrack(id) {
+    diary.log("remove", { song: id, name: history.find((track) => track.id === id)?.name })
+
     // the playing track's file stays until the tab closes, so playback doesn't cut out
     if (id !== activeTrackId) {
       cleanupTracks([id])
@@ -393,11 +678,11 @@ function App() {
             controls={controls}
             canGoPrevious={activeIndex > 0}
             canGoNext={queue.length > 0 || (activeIndex >= 0 && activeIndex < history.length - 1)}
-            onPrevious={() => playTrackAt(activeIndex - 1)}
+            onPrevious={() => playTrackAt(activeIndex - 1, "previous")}
             onNext={() => {
               const next = findNextTrack()
 
-              if (next) playTrack(next)
+              if (next) playTrack(next, "next")
             }}
           />
         </div>
@@ -433,7 +718,10 @@ function App() {
                 bassBoostAmount={bassBoostAmount}
                 eqProfile={eqProfile}
                 stereoWidthAmount={stereoWidthAmount}
-                onLoopChange={setLoop}
+                onLoopChange={handleLoopChange}
+                onPlayStateChange={handlePlayStateChange}
+                onSeek={handleSeek}
+                onLoopWrap={handleLoopWrap}
                 onDurationKnown={handleTrackDuration}
                 onFinish={handleTrackFinished}
                 playerRef={playerRef}
@@ -494,13 +782,17 @@ function App() {
         track={activeTrack}
         playerRef={playerRef}
         muted={muted}
-        onToggleMute={() => setMuted(!muted)}
+        onToggleMute={() => {
+          diary.log("mute", { on: !muted, song: listenRef.current?.id || null })
+          setMuted(!muted)
+        }}
         ambienceEnabled={ambienceEnabled}
         onToggleAmbience={() => setAmbienceEnabled(!ambienceEnabled)}
         onResetEffects={handleResetEffects}
         onClearHistory={handleClearHistory}
         grainOn={grainOn}
         onToggleGrain={() => setGrainOn(!grainOn)}
+        onExportDiary={() => diary.exportJson()}
       />
 
       {helperOpen && <HelperDialog onClose={() => setHelperOpen(false)} />}

@@ -16,6 +16,9 @@ function WaveformPanel({
     onLoopChange,
     onDurationKnown,
     onFinish,
+    onPlayStateChange,
+    onSeek,
+    onLoopWrap,
     playerRef
 }) {
     const waveformRef = useRef(null)
@@ -26,8 +29,12 @@ function WaveformPanel({
     // the finish handler reads App's latest history, so keep the newest one in a ref
     const onFinishRef = useRef(onFinish)
 
+    // the diary's listeners, kept fresh the same way
+    const diaryRef = useRef({})
+
     useEffect(() => {
         onFinishRef.current = onFinish
+        diaryRef.current = { onPlayStateChange, onSeek, onLoopWrap }
     })
 
     const [isPlaying, setIsPlaying] = useState(false)
@@ -116,21 +123,25 @@ function WaveformPanel({
 
         regions.on("region-out", (region) => {
             if (loopRegionRef.current && region.id === loopRegionRef.current.id) {
+                diaryRef.current.onLoopWrap?.()
                 region.play()
             }
         })
 
-        wavesurfer.on("interaction", () => {
+        wavesurfer.on("interaction", (newTime) => {
+            diaryRef.current.onSeek?.(newTime)
             Tone.start()
             wavesurfer.play()
         })
 
         wavesurfer.on("play", () => {
             setIsPlaying(true)
+            diaryRef.current.onPlayStateChange?.(true)
         })
 
         wavesurfer.on("pause", () => {
             setIsPlaying(false)
+            diaryRef.current.onPlayStateChange?.(false)
         })
 
         wavesurfer.on("finish", () => {
@@ -138,6 +149,7 @@ function WaveformPanel({
 
             // a loop that runs to the very end of the track keeps looping
             if (loopRegionRef.current) {
+                diaryRef.current.onLoopWrap?.()
                 loopRegionRef.current.play()
                 return
             }

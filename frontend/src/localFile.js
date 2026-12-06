@@ -37,8 +37,8 @@ export function tracksFromFolder(files) {
     const path = (file) => file.webkitRelativePath || file.name
 
     return Array.from(files)
-        // macOS leaves "._song.mp3" shadow files on some drives
-        .filter((file) => !file.name.startsWith(".") && AUDIO_FILE.test(file.name))
+        // macOS leaves "._song.mp3" shadow files on some drives (but keep songs like "...the make up")
+        .filter((file) => !file.name.startsWith("._") && AUDIO_FILE.test(file.name))
         .sort((a, b) => path(a).localeCompare(path(b), undefined, { numeric: true, sensitivity: "base" }))
         .map((file) => ({
             track_id: crypto.randomUUID(),

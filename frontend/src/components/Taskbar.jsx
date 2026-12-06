@@ -80,7 +80,8 @@ function Taskbar({
     onResetEffects,
     onClearHistory,
     grainOn,
-    onToggleGrain
+    onToggleGrain,
+    onExportDiary
 }) {
     const [now, setNow] = useState(() => new Date())
     const [menuOpen, setMenuOpen] = useState(false)
@@ -158,6 +159,10 @@ function Taskbar({
 
                         <button onClick={() => runMenuItem(onToggleGrain)}>
                             ▒ film grain: {grainOn ? "on" : "off"}
+                        </button>
+
+                        <button onClick={() => runMenuItem(onExportDiary)}>
+                            ♡ export listening diary
                         </button>
 
                         <p className="taskbar-menu-note">
