@@ -124,6 +124,8 @@ export function createCloudSync(options) {
     function sync({ keepalive = false } = {}) {
         if (running) return running
         if (typeof navigator !== "undefined" && navigator.onLine === false) return Promise.resolve(false)
+        // test copies running on the Mac (localhost) never upload, so test listening can't mix into the real diary
+        if (/^(localhost|127\.|\[::1\])/.test(location.hostname)) return Promise.resolve(false)
 
         running = (async () => {
             try {
