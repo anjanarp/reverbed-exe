@@ -58,8 +58,9 @@ function SourcePanel({ onTrackLoaded, onFolderLoaded, onNeedHelper }) {
                                 // soundcloud doesn't, so it always goes straight to the server
                                 if (!soundcloud && await helperAvailable()) {
                                     setStatus("importing via your computer...")
-                                    onTrackLoaded(await importViaHelper(youtubeUrl), "youtube", youtubeUrl.trim())
-                                    setStatus("downloaded ♡")
+                                    const fromHelper = await importViaHelper(youtubeUrl)
+                                    onTrackLoaded(fromHelper, "youtube", youtubeUrl.trim())
+                                    setStatus(fromHelper.saved_as ? "downloaded + saved ♡" : "downloaded ♡")
                                     return
                                 }
 

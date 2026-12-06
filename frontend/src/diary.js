@@ -135,6 +135,7 @@ export function addSong(track) {
         ...splitName(track.name),
         source: track.source,
         link: track.link || null,
+        savedAs: track.savedAs || null,
         youtubeId: track.link && !track.link.includes("soundcloud") ? youtubeId(track.link) : null,
         fp: null,
         size: null,

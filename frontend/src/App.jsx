@@ -579,11 +579,12 @@ function App() {
       audioUrl: data.audio_url.startsWith("/") ? apiUrl(data.audio_url) : data.audio_url,
       source,
       link: link || null,
+      savedAs: data.saved_as || null,
       addedAt: Date.now(),
     }
 
     diary.addSong(track)
-    diary.log("import", { kind: source, song: track.id, name: track.name, link: track.link })
+    diary.log("import", { kind: source, song: track.id, name: track.name, link: track.link, savedAs: track.savedAs })
     addToHistory([track])
     // a new import starts playing as soon as it's ready
     playTrack(track, "import")

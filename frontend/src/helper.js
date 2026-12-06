@@ -28,12 +28,15 @@ export async function importViaHelper(url) {
     }
 
     const title = decodeURIComponent(response.headers.get("X-Title") || "untitled")
+    // set when the helper kept an mp3 copy in its folder (only on the owner's computer)
+    const savedAs = response.headers.get("X-Saved-As")
     const audio = await response.blob()
 
     return {
         track_id: crypto.randomUUID(),
         status: "downloaded",
         title,
+        saved_as: savedAs ? decodeURIComponent(savedAs) : null,
         audio_url: URL.createObjectURL(audio),
     }
 }

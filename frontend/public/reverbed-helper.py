@@ -12,6 +12,10 @@ your own computer instead. This script is that bridge. It:
   - uses no YouTube account, no cookies, no passwords
   - stops when you close this window (or press Ctrl+C)
 
+Optional, off unless you turn it on: keep a copy of every song as an mp3 in a folder of
+your choice, named "song - artist" in lowercase. To turn it on, put the folder's path in
+~/.reverbed-helper/keep-folder (one line), then restart the helper. Needs ffmpeg.
+
 The first run sets itself up in ~/.reverbed-helper (about a minute).
 To remove it completely, delete that folder and this file.
 
@@ -20,6 +24,7 @@ Run it with:   python3 reverbed-helper.py      (Windows: py reverbed-helper.py)
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,7 +35,7 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 PORT = 47321
-VERSION = 1
+VERSION = 2
 
 ALLOWED_ORIGINS = {
     "https://reverbed-exe.web.app",
@@ -50,6 +55,70 @@ YT_DLP = "yt-dlp[default,deno]==2026.8.19"
 
 def venv_python():
     return VENV_DIR / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+# ---------------------------------------------------------------- keeping a copy (optional)
+KEEP_SETTING = HOME / "keep-folder"
+
+
+def keep_folder():
+    """The folder to keep mp3s in, if this computer's owner turned that on."""
+    try:
+        line = KEEP_SETTING.read_text().strip()
+    except OSError:
+        return None
+    if not line:
+        return None
+    folder = Path(os.path.expanduser(line))
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+# "song - artist", lowercase, main artist only, version tags kept ("(piano version)", "(dj koze remix)").
+# Same rules as the phone app's name suggestions (reverbed-phone/app/src/lib/library.js).
+JUNK = re.compile(r"\b(official|audio|video|lyrics?|lyrical|visuali[sz]er|hd|hq|4k|mv|m/v|full song|full video|color coded|explicit|remaster(ed)?|topic|out now|new song|video song|audio song|jukebox)\b", re.I)
+KEEP_TAG = re.compile(r"version|remix|edit|cover|acoustic|live|slowed|reverb", re.I)
+LABELS = re.compile(r"^(t-series|sony music.*|think music.*|saregama.*|zee music.*|tips.*|lahari.*|aditya music.*|divo.*|muzik ?247|junglee.*|speed records|white hill.*|vevo)$", re.I)
+FEAT = re.compile(r"\s*(?:[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+[^)\]]*[)\]]|\s+(?:feat\.?|ft\.?|featuring)\s+.*$)", re.I)
+TRAILING_JUNK = re.compile(r"(\s+(official|full|lyric(al)?|music|video|audio|song|hd|4k))+\s*$", re.I)
+
+
+def main_artist(name):
+    return re.split(r"\s*(?:,|&| x | ✗ )\s*", FEAT.sub("", name), flags=re.I)[0].strip()
+
+
+def song_name(info):
+    """Name a download the way the library is named: "song - artist", lowercase."""
+    title, artist = info.get("track"), info.get("artist") or (info.get("artists") or [None])[0]
+    if not title:
+        raw = re.sub(r"\s*[(\[{【][^)\]}】]*[)\]}】]", lambda m: "" if JUNK.search(m.group(0)) and not KEEP_TAG.search(m.group(0)) else m.group(0), info.get("title") or "untitled")
+        segments = [x.strip() for x in re.split(r"\s*[|｜]\s*", raw) if x.strip()]
+        dash = [x.strip() for x in re.split(r"\s+[-–—]\s+", segments[0] if segments else "") if x.strip() and not (JUNK.search(x) and len(x.split()) <= 3)]
+        if len(dash) >= 2:
+            artist, title = dash[0], " - ".join(dash[1:])
+        else:
+            title = dash[0] if dash else (segments[0] if segments else "untitled")
+            rest = [x for x in segments[1:] if not JUNK.search(x) and not LABELS.match(x)]
+            artist = rest[-1] if rest else re.sub(r"\s*-\s*topic$|vevo$", "", info.get("channel") or info.get("uploader") or "", flags=re.I).strip()
+        title = TRAILING_JUNK.sub("", FEAT.sub("", title)).strip() or title
+    title = FEAT.sub("", title).strip()
+    artist = main_artist(artist or "")
+    name = f"{title} - {artist}" if artist else title
+    name = re.sub(r'[/\\:*?"<>|]', "_", name).strip(" .")[:150].lower()
+    return name or "untitled"
+
+
+def keep_copy(folder, name, data):
+    """Save the mp3; the same song again is skipped, a different one with the same name gets (2), (3)..."""
+    path = folder / f"{name}.mp3"
+    n = 2
+    while path.exists():
+        if path.stat().st_size == len(data):
+            return path
+        path = folder / f"{name} ({n}).mp3"
+        n += 1
+    path.write_bytes(data)
+    return path
 
 
 # written after a successful setup, so a half-finished first run gets redone
@@ -122,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
     def send_cors(self):
         if self.origin_allowed():
             self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
-            self.send_header("Access-Control-Expose-Headers", "X-Title")
+            self.send_header("Access-Control-Expose-Headers", "X-Title, X-Saved-As")
             self.send_header("Vary", "Origin")
 
     def reply_json(self, status, body):
@@ -149,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/health":
             return self.reply_json(404, {"detail": "not found"})
 
-        self.reply_json(200, {"ok": True, "app": "reverbed-helper", "version": VERSION})
+        self.reply_json(200, {"ok": True, "app": "reverbed-helper", "version": VERSION, "keeps": keep_folder() is not None})
 
     def do_POST(self):
         if not (self.host_allowed() and self.origin_allowed()):
@@ -170,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         import yt_dlp
 
         work_dir = Path(tempfile.mkdtemp(prefix="reverbed-"))
+        keep = keep_folder()
 
         options = {
             # m4a plays in every browser and needs no conversion
@@ -180,6 +250,14 @@ class Handler(BaseHTTPRequestHandler):
             "no_warnings": True,
             "noprogress": True,
         }
+
+        # keeping copies: make an mp3, and hand the browser that same mp3 so the listening
+        # diary's fingerprint matches the file in the folder
+        if keep:
+            options["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "0"}]
+            ffmpeg = shutil.which("ffmpeg") or next((p for p in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg") if Path(p).exists()), None)
+            if ffmpeg:
+                options["ffmpeg_location"] = ffmpeg
 
         try:
             with yt_dlp.YoutubeDL(options) as ydl:
@@ -198,14 +276,26 @@ class Handler(BaseHTTPRequestHandler):
                 print(f"  ↓ {title}")
                 ydl.process_ie_result(info, download=True)
 
-            audio = next(work_dir.glob("audio.*"))
+            audio = next(work_dir.glob("audio.mp3"), None) or next(work_dir.glob("audio.*"))
             data = audio.read_bytes()
+            saved = None
 
+            if keep:
+                title = song_name(info)
+                if audio.suffix == ".mp3":
+                    saved = keep_copy(keep, title, data)
+                    print(f"    saved as {saved.name}")
+                else:
+                    print("    couldn't make an mp3 (is ffmpeg installed?), so nothing was saved")
+
+            types = {".mp3": "audio/mpeg", ".m4a": "audio/mp4"}
             self.send_response(200)
             self.send_cors()
-            self.send_header("Content-Type", "audio/mp4" if audio.suffix == ".m4a" else "audio/webm")
+            self.send_header("Content-Type", types.get(audio.suffix, "audio/webm"))
             self.send_header("Content-Length", str(len(data)))
             self.send_header("X-Title", quote(title))
+            if saved:
+                self.send_header("X-Saved-As", quote(str(saved)))
             self.end_headers()
             self.wfile.write(data)
         except (yt_dlp.utils.DownloadError, StopIteration):
