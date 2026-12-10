@@ -3354,3 +3354,29 @@ ul.spotify-info {
     color: #f0abfc;
     text-shadow: 0 0 5px rgba(217, 70, 239, 0.7);
 }
+
+/* ⤮ shuffle toggle at the end of the history hint line */
+.history-shuffle {
+    margin-left: 8px;
+    padding: 1px 6px;
+    border: 1px solid #5b3a8f;
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+
+    color: #8b6cc7;
+    font-family: "Courier New", monospace;
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+.history-shuffle:hover {
+    color: #f0abfc;
+}
+
+.history-shuffle-on {
+    border-color: #d946ef;
+    color: #f0abfc;
+    text-shadow: 0 0 5px rgba(217, 70, 239, 0.7);
+    box-shadow: 0 0 6px rgba(217, 70, 239, 0.5);
+}

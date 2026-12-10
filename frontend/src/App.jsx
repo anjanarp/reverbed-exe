@@ -93,6 +93,10 @@ function App() {
   const [activeTrackId, setActiveTrackId] = useState(null)
   // track ids picked with "play next", in the order they'll play
   const [queue, setQueue] = useState([])
+  // shuffle: history (what "next" walks down) in a random order instead of load order; remembered on this computer
+  const [shuffle, setShuffleState] = useState(() => localStorage.getItem("reverbed-shuffle") === "1")
+  // every track gets a load-order number, so turning shuffle off can put history back the way it came in
+  const loadCountRef = useRef(0)
   const [transformAmount, setTransformAmount] = useState(0)
 
   const [speedAmount, setSpeedAmount] = useState(0)
@@ -520,6 +524,7 @@ function App() {
       historyIndex: history.findIndex((item) => item.id === track.id),
       historyLength: history.length,
       upNext: queue.length,
+      shuffle,
       settings: settingsNow(),
     })
     listenRef.current = { id: track.id, name: track.name, ms: 0, since: 0, paused: false }
@@ -551,11 +556,47 @@ function App() {
     return history[activeIndex < 0 ? 0 : (activeIndex + 1) % history.length]
   }
 
+  // a random order (Fisher–Yates), so autoplay neighbours aren't just the folder's A–Z order
+  function shuffled(list) {
+    const out = [...list]
+
+    for (let i = out.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const swap = out[i]
+      out[i] = out[j]
+      out[j] = swap
+    }
+
+    return out
+  }
+
+  // on: the playing song moves to the top and everything below it is shuffled; off: back to load order
+  function handleToggleShuffle() {
+    const on = !shuffle
+    setShuffleState(on)
+    localStorage.setItem("reverbed-shuffle", on ? "1" : "0")
+
+    let order
+    if (on) {
+      const playing = history.filter((track) => track.id === activeTrackId)
+      order = [...playing, ...shuffled(history.filter((track) => track.id !== activeTrackId))]
+    } else {
+      order = [...history].sort((a, b) => (a.loadOrder ?? 0) - (b.loadOrder ?? 0))
+    }
+
+    setHistory(order)
+    diary.log("shuffle", { on, scope: "history", order: order.map((track) => track.id) })
+  }
+
   // folder tracks live on this computer, so only server-backed tracks count toward the limit
   function addToHistory(tracks) {
     let serverTracks = 0
     const kept = []
     const dropped = []
+
+    // newer loads sit above older ones; inside one load, the order it came in
+    const batch = ++loadCountRef.current
+    tracks.forEach((track, i) => { track.loadOrder = -batch * 1e6 + i })
 
     for (const track of [...tracks, ...history]) {
       if (track.source === "folder" || ++serverTracks <= HISTORY_LIMIT) {
@@ -591,8 +632,9 @@ function App() {
   }
 
   // a picked folder joins the top of history in folder order and starts from its first song
+  // (with shuffle on: in a random order, starting from a random song)
   function handleFolderLoaded(items) {
-    const tracks = items.map((item) => ({
+    const loaded = items.map((item) => ({
       id: item.track_id,
       name: item.title,
       audioUrl: item.audio_url,
@@ -600,9 +642,15 @@ function App() {
       addedAt: Date.now(),
     }))
 
-    tracks.forEach(diary.addSong)
-    diary.log("import", { kind: "folder", count: tracks.length, songs: tracks.map((track) => track.id) })
-    addToHistory(tracks)
+    loaded.forEach(diary.addSong)
+    diary.log("import", { kind: "folder", count: loaded.length, songs: loaded.map((track) => track.id) })
+    addToHistory(loaded)
+    const tracks = shuffle ? shuffled(loaded) : loaded
+    if (shuffle) {
+      // history shows the shuffled order; loadOrder still remembers the folder order for "shuffle off"
+      setHistory((previous) => [...tracks, ...previous.slice(tracks.length)])
+      diary.log("shuffle", { on: true, scope: "folder", order: tracks.map((track) => track.id) })
+    }
     playTrack(tracks[0], "folder")
   }
 
@@ -702,6 +750,8 @@ function App() {
               history={history}
               activeTrackId={activeTrackId}
               queue={queue}
+              shuffle={shuffle}
+              onToggleShuffle={handleToggleShuffle}
               onSelect={playTrack}
               onToggleQueue={handleToggleQueue}
               onRename={handleRenameTrack}

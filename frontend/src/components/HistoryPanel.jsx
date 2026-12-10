@@ -11,12 +11,19 @@ function formatLength(seconds) {
 
 const SOURCE_ICONS = { youtube: "▶", soundcloud: "☁", folder: "♫" }
 
-function HistoryPanel({ history, activeTrackId, queue, onSelect, onToggleQueue, onRename, onRemove }) {
+function HistoryPanel({ history, activeTrackId, queue, shuffle, onToggleShuffle, onSelect, onToggleQueue, onRename, onRemove }) {
     return (
         <section className="history-panel">
             <div className="history-content">
                 <p className="history-hint">
                     click to play · ⤵ play next · double-click to rename
+                    <button
+                        className={`history-shuffle ${shuffle ? "history-shuffle-on" : ""}`}
+                        title={shuffle ? "shuffle is on: click to go back to load order" : "shuffle history (new folders load shuffled too)"}
+                        onClick={onToggleShuffle}
+                    >
+                        ⤮ shuffle
+                    </button>
                 </p>
 
                 {history.length === 0 ? (
